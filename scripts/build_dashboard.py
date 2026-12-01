@@ -216,11 +216,36 @@ def select_book(dfs: dict[str, pd.DataFrame], as_of: str) -> tuple[dict, bool | 
         price = float(dfs[s]["Close"].iloc[-1])
         positions[s] = {
             "weight": round(weights[s], 4),
+            # Hipótesis 8 (adoptada; scripts/validate_entry_timing_PREREG.md):
+            # la entrada se pacta al CIERRE oficial del día de señal. A esta
+            # hora la barra de hoy es parcial, así que el precio queda
+            # provisional y el ciclo siguiente lo asienta al cierre real.
             "entry_price": round(price, 4),
+            "entry_price_provisional": True,
             "entry_date": as_of,
             "confidence_at_selection": c["confidence_pct_at_selection"],
         }
     return positions, risk_on
+
+
+def settle_provisional_entries(state: dict | None, dfs: dict, as_of: str) -> list[str]:
+    """Reemplaza entradas provisionales por el cierre oficial del día de señal
+    en cuanto esa barra está completa (hay una barra posterior). Devuelve los
+    símbolos asentados para reportarlo."""
+    settled = []
+    for s, p in (state or {}).get("positions", {}).items():
+        if not p.get("entry_price_provisional") or s not in dfs:
+            continue
+        if as_of <= p["entry_date"]:
+            continue  # la barra del día de entrada aún puede ser parcial
+        bars = dfs[s][dfs[s].index.normalize() == pd.Timestamp(p["entry_date"])]
+        if len(bars):
+            p["entry_price"] = round(float(bars["Close"].iloc[-1]), 4)
+        # si el día de entrada no tiene barra (feriado del símbolo), la
+        # provisional era ya la mejor referencia disponible: se consolida.
+        p.pop("entry_price_provisional", None)
+        settled.append(s)
+    return settled
 
 
 def next_boundary(from_date: str) -> str:
@@ -499,6 +524,14 @@ def main() -> None:
 
     state = json.loads(STATE_PATH.read_text()) if STATE_PATH.exists() else None
     actions = []
+    settled = settle_provisional_entries(state, dfs, as_of)
+    for s in settled:
+        actions.append({
+            "tipo": "ASENTAR",
+            "symbol": s,
+            "detalle": f"entrada asentada al cierre oficial del {fmt_date(state['positions'][s]['entry_date'])}: {state['positions'][s]['entry_price']:,}",
+            "motivo": "Ejecución al cierre del día de señal (hipótesis 8)",
+        })
 
     if state is None:
         positions, risk_on = select_book(dfs, as_of)
