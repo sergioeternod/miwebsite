@@ -256,6 +256,7 @@ def _select_portfolio(
     short_confidence_premium: float = 0.0,
     fundamental_pe_tilt: bool = True,
     sma_buy_confirmation: bool = False,
+    rsi_buy_exclusion: bool = False,
 ) -> list[dict]:
     """Ranks symbols using only data strictly before the simulation's start
     index (no lookahead), and returns the top `portfolio_size` — BUY and
@@ -317,6 +318,25 @@ def _select_portfolio(
         ):
             # Hipótesis 7 (ver scripts/validate_sma_confirmation_PREREG.md):
             # un BUY cuyo respaldo histórico es sma_crossover solo entra si
+            # trend_confirmation también está largo en esta misma frontera.
+            trend = next(
+                (
+                    s
+                    for s in rec.get("per_strategy", [])
+                    if str(s.get("strategy", "")).startswith("trend_confirmation")
+                ),
+                None,
+            )
+            if trend is None or trend.get("signal") not in ("BUY", "HOLD_LONG"):
+                continue
+
+        if (
+            rsi_buy_exclusion
+            and rec["overall_action"] == "BUY"
+            and str(rec.get("best_historical_strategy", {}).get("strategy", "")).startswith("rsi_reversion")
+        ):
+            # Hipótesis 9 (ver scripts/validate_rsi_buy_exclusion_PREREG.md):
+            # un BUY cuyo respaldo histórico es rsi_reversion solo entra si
             # trend_confirmation también está largo en esta misma frontera.
             trend = next(
                 (
@@ -744,6 +764,7 @@ def _run_simulation(
     max_position_weight: float | None = None,
     fundamental_pe_tilt: bool = True,
     sma_buy_confirmation: bool = False,
+    rsi_buy_exclusion: bool = False,
 ) -> dict:
     if step < 1:
         raise ValueError("step debe ser >= 1")
@@ -756,7 +777,7 @@ def _run_simulation(
             include_earnings, include_news, max_per_asset_class, risk_parity_sizing,
             stop_loss_pct, short_confidence_premium, risk_regime_sizing, rebalance_months,
             equity_regime_tilt, emergency_reselect, max_position_weight,
-            fundamental_pe_tilt, sma_buy_confirmation,
+            fundamental_pe_tilt, sma_buy_confirmation, rsi_buy_exclusion,
         )
 
     if end_date:
@@ -792,6 +813,7 @@ def _run_simulation(
         short_confidence_premium,
         fundamental_pe_tilt=fundamental_pe_tilt,
         sma_buy_confirmation=sma_buy_confirmation,
+        rsi_buy_exclusion=rsi_buy_exclusion,
     )
     if not portfolio:
         raise ValueError(
@@ -905,6 +927,7 @@ def _run_rebalanced_simulation(
     max_position_weight: float | None = None,
     fundamental_pe_tilt: bool = True,
     sma_buy_confirmation: bool = False,
+    rsi_buy_exclusion: bool = False,
 ) -> dict:
     """Same day-by-day walk-forward, but instead of marrying the portfolio
     chosen on day one for the whole period, the selection is redone every
@@ -1020,6 +1043,7 @@ def _run_rebalanced_simulation(
             short_confidence_premium,
             fundamental_pe_tilt=fundamental_pe_tilt,
             sma_buy_confirmation=sma_buy_confirmation,
+            rsi_buy_exclusion=rsi_buy_exclusion,
         )
         if k == 0 and not portfolio:
             raise ValueError(
